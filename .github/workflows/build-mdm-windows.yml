@@ -1,0 +1,62 @@
+name: Build ban ca nhan (Windows)
+
+# Build Mister Download Manager cho Windows 64-bit tu ma nguon trong fork cua ban.
+# Chay tay: tab Actions > "Build ban ca nhan (Windows)" > Run workflow.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Rust moi nhat (du an can Rust 1.98 tro len)
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: personal-${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: personal-${{ runner.os }}-cargo-
+
+      # NASM cho BoringSSL (tai tu nasm.us, kiem tra SHA256), nam san trong repo
+      - name: NASM
+        uses: ./.github/actions/nasm
+
+      - name: Build
+        shell: pwsh
+        run: cargo build --locked --release -p mdm-app -p mdm-nmhost -p mdm-cli -p mdm-mcp
+
+      - name: Dong goi ban portable (du lieu nam canh file exe)
+        shell: pwsh
+        run: |
+          $out = "dist/MisterDownloadManager-portable"
+          New-Item -ItemType Directory -Force "$out/data" | Out-Null
+          foreach ($n in "misterdownloadmanager", "misterdownloadmanager-nmhost", "misterdownloadmanager-cli", "misterdownloadmanager-mcp") {
+            Copy-Item "target/release/$n.exe" $out
+          }
+          Copy-Item LICENSE $out
+          Get-ChildItem $out -Recurse -File | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.FullName.Substring((Resolve-Path $out).Path.Length + 1)
+          } | Set-Content -Encoding ascii "$out/SHA256.txt"
+          Get-Content "$out/SHA256.txt"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MisterDownloadManager-portable
+          path: dist/MisterDownloadManager-portable
+          if-no-files-found: error
+          retention-days: 30
